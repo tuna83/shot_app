@@ -47,7 +47,7 @@ svg text{fill:var(--mut);font-size:11px}#status{margin-top:12px}button{padding:8
 <b>Wastewater.</b> Shown as a second check on whether each virus is rising or falling now. It is the median of reporting sites, compared with 3 weeks earlier, and it does not change any shot date. A change under 15% counts as flat.<br><br>
 <b>County.</b> Pick a county to use CDC's sub-state data. CDC groups counties into health service areas, so nearby counties can share numbers, and small areas can have gaps. Wastewater and hospital admissions stay at state level.<br><br>
 <b>Hospital admissions.</b> A cross-check on the shot window, from a separate CDC feed. It compares its best week with the ER-visit one: within 3 weeks counts as agreeing. Flu and RSV admissions have only been reported for a few seasons.<br><br>
-<b>Age groups.</b> CDC's age breakdown is national only. For your age group it shows how the national curve differs, for context. It does not change your dates.<br><br>
+<b>Age groups.</b> CDC's age breakdown is national only (groups 18–49, 50–64 and 65+). For your age group it shows how the national curve differs, for context. It does not change your dates.<br><br>
 <b>Reminders.</b> The calendar file holds the dates shown in each card's headline, plus a check-back date. Nothing is sent anywhere; the file is made in your browser.<br><br>
 <b>Limits.</b> Past seasons don't guarantee this one. There are only a few seasons of data, and early ones were unusual. Emergency visits are a stand-in for your chance of catching something. Guidance changes, so check with a pharmacist or doctor.<br><br>
 Guidance as of December 2026: <a href="https://www.aafp.org/assets/image/upload/v1792188721/aafp-2026-2027-immunization-recommendations.pdf" target="_blank" rel="noopener">AAFP 2026–27 recommendations</a> · <a href="https://www.cdc.gov/covid/hcp/vaccine-considerations/" target="_blank" rel="noopener">CDC COVID considerations</a>
@@ -164,7 +164,7 @@ async function loadWastewater(state,mine){
 }
 
 // Median of site levels per week. Skips newest weeks where under half the usual sites have reported.
-function wastewaterLine(key,edTrend){
+function wastewaterLine(key,edTrend,edWeek){
   if(ww.status==="loading")return "Wastewater: loading…";
   if(ww.status!=="ok")return `Wastewater: unavailable (${ww.status}).`;
   const weeks={};
@@ -179,9 +179,13 @@ function wastewaterLine(key,edTrend){
   while(keys.length>1&&weeks[keys[keys.length-1]].length<usual/2)keys.pop();
   const last=keys[keys.length-1],now=median(weeks[last]);
   const before=new Date(+d(last)-3*WEEK).toISOString().slice(0,10);
-  const trend=trendOf(now,weeks[before]?median(weeks[before]):null);
+  const prevVal=weeks[before]?median(weeks[before]):null;
+  let trend=trendOf(now,prevVal);
+  if(prevVal!=null&&Math.max(now,prevVal)<=1.2)trend="at or near baseline";
+  const lag=edWeek?Math.round((+d(edWeek)-+d(last))/WEEK):0;
   let text=`Wastewater${key==="flu"?" (influenza A)":""}: level ${now.toFixed(1)}${trend?", "+trend:""} (week ending ${fmtY(d(last))}, ${weeks[last].length} site report${weeks[last].length>1?"s":""}).`;
-  if(trend&&edTrend)text+=trend===edTrend?" <b>Agrees with ER visits.</b>":` <b>Differs from ER visits (${edTrend}).</b>`;
+  if(lag>=2)text+=` It is ${lag} weeks behind the ER data, so it isn't compared.`;
+  else if(trend&&trend!=="at or near baseline"&&edTrend)text+=trend===edTrend?" <b>Agrees with ER visits.</b>":` <b>Differs from ER visits (${edTrend}).</b>`;
   return text;
 }
 
@@ -233,7 +237,7 @@ async function loadAge(){
     const keys=Object.keys(probe[0]);
     const cand=keys.filter(k=>/age|group|demograph|categor|value|label/i.test(k)&&!/percent|visits|trend/i.test(k));
     if(!cand.length)throw new Error("no age column found");
-    const where=cand.map(k=>`${k} like '%65%' OR ${k} like '%18%'`).join(" OR ");
+    const where=cand.map(k=>`${k} like '%65%' OR ${k} like '%50-64%' OR ${k} like '%18-49%'`).join(" OR ");
     const res=await fetch(base+"?"+new URLSearchParams({$where:where,$limit:"50000"}),{cache:"no-cache"});
     if(!res.ok)throw new Error("CDC returned HTTP "+res.status);
     const data=await res.json();
@@ -243,10 +247,10 @@ async function loadAge(){
     const wide=keys.filter(k=>/percent/i.test(k)&&/covid|influenza|rsv/i.test(k)&&!/smooth|combined|trend/i.test(k));
     const patKey=keys.find(k=>/pathogen|virus|disease|condition/i.test(k));
     if(!wkKey)throw new Error("no week column found");
-    const by={"65+":{},"18-64":{}};
+    const by={"65+":{},"50-64":{},"18-49":{}};
     for(const r of data){
       const label=cand.map(k=>r[k]||"").join("|");
-      const g=/65\s*(\+|years?\s*(and|or)\s*older|and older)|≥\s*65/i.test(label)?"65+":/\b18\s*[-–—]\s*64/.test(label)?"18-64":null;
+      const g=/65\s*\+|65\s*years?\s*(and|or)\s*older|≥\s*65/i.test(label)?"65+":/\b50\s*[-–—]\s*64/.test(label)?"50-64":/\b18\s*[-–—]\s*49/.test(label)?"18-49":null;
       if(!g)continue;
       if(geoKey&&r[geoKey]&&!/united states|national|^us$|^usa$/i.test(r[geoKey]))continue;
       const wk=r[wkKey];if(!wk)continue;
@@ -258,7 +262,7 @@ async function loadAge(){
       }
     }
     const groups=Object.fromEntries(Object.entries(by).map(([g,m])=>[g,Object.values(m).sort((a,b)=>a.week_end.localeCompare(b.week_end))]));
-    if(!groups["65+"].length&&!groups["18-64"].length)throw new Error("couldn't recognize the age data layout");
+    if(!Object.values(groups).some(a=>a.length))throw new Error("couldn't recognize the age data layout");
     ageData={status:"ok",groups};
   }catch(e){ageData={status:e.message,groups:{}}}
   render();
@@ -266,7 +270,7 @@ async function loadAge(){
 function ageLine(key,v,edWin,p,y,choice){
   if(ageData.status==="loading")return "Age groups: loading…";
   if(ageData.status!=="ok")return `Age groups: unavailable (${ageData.status}).`;
-  const g=p.age>=65?"65+":"18-64",src=ageData.groups[g];
+  const g=p.age>=65?"65+":p.age>=50?"50-64":"18-49",src=ageData.groups[g];
   if(!src||!src.length)return `Age groups: no ${g} data found.`;
   const ac=climatology(v.col,src);
   if(!ac.past.length)return `Ages ${g} (national data): not enough past seasons.`;
@@ -381,18 +385,18 @@ function render(){
     if(a.date)actions.push({date:a.date<=today()?new Date(+today()+DAY):a.date,title:a.title});
     const edWin=pick?pick.win:win;
     const have=c.current.map((x,i)=>[x,i]).filter(q=>q[0]!==null);
-    let now="No data yet this season.",edTrend=null;
+    let now="No data yet this season.",edTrend=null,edWeek=null;
     if(have.length){
       const [val,i]=have[have.length-1],prev=c.current[i-3];
       edTrend=trendOf(val,prev);
       const trend=edTrend?", "+edTrend:"";
-      const wk=rows.filter(r=>isFinite(parseFloat(r[v.col]))).pop().week_end;
+      const wk=rows.filter(r=>isFinite(parseFloat(r[v.col]))).pop().week_end;edWeek=wk;
       now=`Latest: ${val.toFixed(1)}% of emergency visits (week ending ${fmtY(d(wk))})${trend}.`;
     }
     const peak=c.raw.indexOf(Math.max(...c.raw));
     html+=`<section class="card"><h2>${v.name}</h2><div class="verdict">${a.verdict}</div>
       ${a.notes.map(n=>`<div>${n}</div>`).join("")}${pick?`<div>${pick.text}</div>`:""}
-      <div class="mut">${now}<br>${wastewaterLine(key,edTrend)}<br>${hospitalLine(key,v,edWin,choice,y)}<br>${ageLine(key,v,edWin,p,y,choice)}<br>${pick?"":win.edge?`No clear data-based window: the earliest date tried (${fmt(weekDate(y,win.best))}) scored highest, so past waves don't show a reason to wait.`:`Data-based window: ${fmt(weekDate(y,win.lo))} to ${fmt(weekDate(y,win.hi))} (best around ${fmt(weekDate(y,win.best))}).`} ${key==="cov"?"Past waves come in both summer and winter.":`Average peak near ${fmt(weekDate(y,peak))}.`} Based on ${c.past.length} past season${c.past.length>1?"s":""}.</div>
+      <div class="mut">${now}<br>${wastewaterLine(key,edTrend,edWeek)}<br>${hospitalLine(key,v,edWin,choice,y)}<br>${ageLine(key,v,edWin,p,y,choice)}<br>${pick?"":win.edge?`No clear data-based window: the earliest date tried (${fmt(weekDate(y,win.best))}) scored highest, so past waves don't show a reason to wait.`:`Data-based window: ${fmt(weekDate(y,win.lo))} to ${fmt(weekDate(y,win.hi))} (best around ${fmt(weekDate(y,win.best))}).`} ${key==="cov"?"Past waves come in both summer and winter.":`Average peak near ${fmt(weekDate(y,peak))}.`} Based on ${c.past.length} past season${c.past.length>1?"s":""}.</div>
       ${chart(c,win)}</section>`;
   }
   html+=`<div class="card mut">Flu, COVID and RSV shots can be given at the same visit if you're eligible for each.</div>`;
