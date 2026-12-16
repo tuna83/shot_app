@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shot Timing: Flu, COVID, RSV</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--mut:#5d6977;--line:#dde2e8;--acc:#1d5fd1;--win:rgba(29,95,209,.13)}
+@media (prefers-color-scheme:dark){:root{--bg:#11151a;--card:#1a2028;--ink:#e8edf2;--mut:#9aa7b4;--line:#2c3540;--acc:#6ea8ff;--win:rgba(110,168,255,.18)}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:820px;margin:auto;padding:20px 16px 48px}h1{margin:0 0 4px;font-size:1.6rem}h2{margin:0 0 6px;font-size:1.15rem}
+.mut{color:var(--mut);font-size:.88rem}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}[hidden]{display:none!important}label{display:block;font-size:.85rem;color:var(--mut)}
+select,input[type=number],input[type=date]{width:100%;padding:8px;margin-top:3px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
+.verdict{font-size:1.2rem;font-weight:650;margin:4px 0}svg{width:100%;height:auto;display:block;margin-top:8px}
+svg text{fill:var(--mut);font-size:11px}#status{margin-top:12px}button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}a{color:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>Shot Timing</h1>
+<div class="mut">When to get flu, COVID and RSV shots, from CDC emergency-visit data for your state, with wastewater as a second check. For adults 18+. An estimate, not medical advice.</div>
+
+<section class="card form">
+  <label>State<select id="state"></select></label>
+  <label>County (optional)<select id="county"><option value="">Whole state</option></select></label>
+  <label>Age<input id="age" type="number" min="18" max="110" value="45"></label>
+  <label>Flu shot this season (date, if any)<input id="fluDate" type="date"></label>
+  <label>COVID shot this season (date, if any)<input id="covDate" type="date"></label>
+  <label>Last COVID infection (date, if recent)<input id="infDate" type="date"></label>
+  <label>COVID: which wave matters most?<select id="wave"><option value="year">Whole year</option><option value="summer">Summer (Jul–Sep)</option><option value="winter">Winter (Nov–Feb)</option></select></label>
+  <label class="chk"><input id="rsvHad" type="checkbox">I've already had an RSV shot</label>
+  <label class="chk"><input id="risk" type="checkbox">Higher risk for severe illness</label>
+  <label class="chk"><input id="immuno" type="checkbox">Immunocompromised</label>
+  <label class="chk"><input id="preg" type="checkbox">Pregnant</label>
+</section>
+
+<div id="status" class="mut">Loading CDC data…</div>
+<label id="fallback" class="card" hidden>Load the CSV downloaded from <a href="https://data.cdc.gov/d/rdmq-nq56" target="_blank" rel="noopener">the CDC dataset page</a> instead:
+<input id="file" type="file" accept=".csv"></label>
+<div id="out"></div>
+<div id="remind" class="card" hidden><button id="icsBtn" type="button">Add reminders to my calendar (.ics)</button><div class="mut" id="icsInfo"></div></div>
+
+<section class="card mut">
+<b>How the estimate works.</b> It averages the shape of past seasons (July to June) in your state, then tries every shot date and picks the one that puts the most protection where illness has usually been. Protection is assumed to start building after the shot, be full at 2 weeks, then fade by a fixed share each month: flu 8%, COVID 20% (about half gone 3 months after full effect), RSV 2%. These rates are rough assumptions, not measured values for you. The shaded window is every date scoring within 3% of the best.<br><br>
+<b>Wastewater.</b> Shown as a second check on whether each virus is rising or falling now. It is the median of reporting sites, compared with 3 weeks earlier, and it does not change any shot date. A change under 15% counts as flat.<br><br>
+<b>County.</b> Pick a county to use CDC's sub-state data. CDC groups counties into health service areas, so nearby counties can share numbers, and small areas can have gaps. Wastewater and hospital admissions stay at state level.<br><br>
+<b>Hospital admissions.</b> A cross-check on the shot window, from a separate CDC feed. It compares its best week with the ER-visit one: within 3 weeks counts as agreeing. Flu and RSV admissions have only been reported for a few seasons.<br><br>
+<b>Age groups.</b> CDC's age breakdown is national only. For your age group it shows how the national curve differs, for context. It does not change your dates.<br><br>
+<b>Reminders.</b> The calendar file holds the dates shown in each card's headline, plus a check-back date. Nothing is sent anywhere; the file is made in your browser.<br><br>
+<b>Limits.</b> Past seasons don't guarantee this one. There are only a few seasons of data, and early ones were unusual. Emergency visits are a stand-in for your chance of catching something. Guidance changes, so check with a pharmacist or doctor.<br><br>
+Guidance as of December 2026: <a href="https://www.aafp.org/assets/image/upload/v1792188721/aafp-2026-2027-immunization-recommendations.pdf" target="_blank" rel="noopener">AAFP 2026–27 recommendations</a> · <a href="https://www.cdc.gov/covid/hcp/vaccine-considerations/" target="_blank" rel="noopener">CDC COVID considerations</a>
+</section>
+</main>
+<script>
+const STATES="United States,Alabama,Alaska,Arizona,Arkansas,California,Colorado,Connecticut,Delaware,District of Columbia,Florida,Georgia,Hawaii,Idaho,Illinois,Indiana,Iowa,Kansas,Kentucky,Louisiana,Maine,Maryland,Massachusetts,Michigan,Minnesota,Mississippi,Missouri,Montana,Nebraska,Nevada,New Hampshire,New Jersey,New Mexico,New York,North Carolina,North Dakota,Ohio,Oklahoma,Oregon,Pennsylvania,Rhode Island,South Carolina,Tennessee,Texas,Utah,Vermont,Virginia,Washington,West Virginia,Wisconsin,Wyoming".split(",");
+const V={flu:{name:"Flu",col:"percent_visits_influenza",wane:.08},cov:{name:"COVID",col:"percent_visits_covid",wane:.20,first:9},rsv:{name:"RSV",col:"percent_visits_rsv",wane:.02}};
+const DAY=864e5,WEEK=7*DAY;
+const $=id=>document.getElementById(id);
+let rows=[],csvRows=null,req=0;
+
+const d=s=>{const [y,m,dd]=s.slice(0,10).split("-").map(Number);return new Date(Date.UTC(y,m-1,dd))};
+const today=()=>{const n=new Date();return new Date(Date.UTC(n.getFullYear(),n.getMonth(),n.getDate()))};
+const fmt=x=>x.toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
+const fmtY=x=>x.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+const seasonOf=x=>x.getUTCMonth()>=6?x.getUTCFullYear():x.getUTCFullYear()-1;
+const seasonStart=y=>new Date(Date.UTC(y,6,1));
+const weekIdx=x=>Math.min(51,Math.floor((x-seasonStart(seasonOf(x)))/WEEK));
+const addMonths=(x,n)=>{const r=new Date(x);r.setUTCMonth(r.getUTCMonth()+n);return r};
+
+// Average weekly curve over past seasons with enough data; each season scaled to total 1.
+function climatology(col,src=rows){
+  const now=seasonOf(today()),by={};
+  for(const r of src){
+    const v=parseFloat(r[col]);if(!isFinite(v))continue;
+    const t=d(r.week_end),s=seasonOf(t);
+    (by[s]=by[s]||Array(52).fill(null))[weekIdx(t)]=v;
+  }
+  const past=Object.keys(by).map(Number).filter(s=>s<now&&by[s].filter(v=>v!==null).length>=45);
+  const avg=Array(52).fill(0),raw=Array(52).fill(0);
+  for(const s of past){
+    const a=by[s].slice();
+    for(let i=0;i<52;i++)if(a[i]===null)a[i]=a[i-1]??a[i+1]??0;
+    const sum=a.reduce((p,q)=>p+q,0)||1;
+    a.forEach((v,i)=>{avg[i]+=v/sum/past.length;raw[i]+=v/past.length});
+  }
+  return {past,avg,raw,current:by[now]||Array(52).fill(null)};
+}
+
+// Share of a season's risk covered by a shot in week s (fractional weeks allowed).
+function score(risk,s,wane){
+  let total=0;
+  for(let w=0;w<52;w++){
+    const t=w-s;if(t<=0)continue;
+    const ramp=Math.min(1,t/2),months=Math.max(0,t-2)/4.345;
+    total+=risk[w]*ramp*Math.pow(1-wane,months);
+  }
+  return total;
+}
+function bestWindow(risk,wane,first=4){
+  const sc=[];for(let s=first;s<=39;s++)sc.push([s,score(risk,s,wane)]); // to March
+  const top=sc.reduce((a,b)=>b[1]>a[1]?b:a);
+  let i=sc.indexOf(top),lo=i,hi=i;
+  while(lo>0&&sc[lo-1][1]>=top[1]*.97)lo--;
+  while(hi<sc.length-1&&sc[hi+1][1]>=top[1]*.97)hi++;
+  return {best:top[0],lo:sc[lo][0],hi:sc[hi][0],edge:top[0]===first};
+}
+const weekDate=(y,w)=>new Date(+seasonStart(y)+w*WEEK);
+
+// Best shot date counting only the chosen wave. Weeks run from July 1; 52+ is the following year.
+const WAVES={summer:{name:"summer",risk:[52,65],shots:[39,60]},winter:{name:"winter",risk:[17,34],shots:[9,30]}};
+function waveWindow(avg,wane,w){
+  const risk=Array(104).fill(0);
+  for(let i=w.risk[0];i<=w.risk[1];i++)risk[i]=avg[i%52];
+  const sc=[];
+  for(let s=w.shots[0];s<=w.shots[1];s++){
+    let total=0;
+    for(let k=s+1;k<104;k++)total+=risk[k]*Math.min(1,(k-s)/2)*Math.pow(1-wane,Math.max(0,k-s-2)/4.345);
+    sc.push([s,total]);
+  }
+  const top=sc.reduce((a,b)=>b[1]>a[1]?b:a);
+  const ok=sc.filter(q=>q[1]>=top[1]*.97).map(q=>q[0]);
+  return {best:top[0],lo:Math.min(...ok),hi:Math.max(...ok),edge:top[0]===w.shots[0]||top[0]===w.shots[1]};
+}
+function waveText(c,wane,choice,p){
+  const w=WAVES[choice],win=waveWindow(c.avg,wane,w),t=today();
+  let y=seasonOf(t);
+  if(choice==="summer"&&weekDate(y-1,win.hi)>=t)y--;
+  const range=`${fmtY(weekDate(y,win.lo))} to ${fmtY(weekDate(y,win.hi))}`;
+  let text=`<b>For the ${w.name} wave:</b> ${range}, best around ${fmtY(weekDate(y,win.best))}.`;
+  if(win.edge)text+=" The best date is at the limit of the dates tried, so treat it as rough.";
+  if(weekDate(y,win.hi)<t)text+=" That window has passed this season.";
+  if(choice==="summer")text+=inSeason(p.cov,t)
+    ?" You've had this season's dose, so another one then depends on being eligible for a second dose."
+    :" Waiting for it would leave you without this season's dose through winter, which guidance advises against.";
+  return {win,text};
+}
+
+// Wastewater: a "what's happening now" signal only; it never changes the shot dates.
+const ABBR=Object.fromEntries(STATES.slice(1).map((n,i)=>[n,"AL,AK,AZ,AR,CA,CO,CT,DE,DC,FL,GA,HI,ID,IL,IN,IA,KS,KY,LA,ME,MD,MA,MI,MN,MS,MO,MT,NE,NV,NH,NJ,NM,NY,NC,ND,OH,OK,OR,PA,RI,SC,TN,TX,UT,VT,VA,WA,WV,WI,WY".split(",")[i]]));
+const PATHOGEN={flu:/influenza|flu/i,cov:/sars|covid/i,rsv:/rsv|syncytial/i};
+let ww={status:"loading",rows:[]};
+const trendOf=(now,prev)=>prev==null?null:now>prev*1.15?"rising":now<prev*.85?"falling":"about flat";
+const median=a=>{a=a.slice().sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+
+async function loadWastewater(state,mine){
+  ww={status:"loading",rows:[]};render();
+  try{
+    const since=new Date(+today()-120*DAY).toISOString().slice(0,10);
+    const where=[`week_end>'${since}'`];
+    if(state!=="United States")where.push(`upper(state_territory) in('${state.toUpperCase()}','${ABBR[state]}')`);
+    const q=new URLSearchParams({$select:"week_end,site,pathogen_target,site_wval",$where:where.join(" AND "),$order:"week_end DESC",$limit:"50000"});
+    const res=await fetch("https://data.cdc.gov/resource/atcp-73re.json?"+q,{cache:"no-cache"});
+    if(!res.ok)throw new Error("CDC returned HTTP "+res.status);
+    const data=await res.json();
+    if(mine!==req)return;
+    ww=data.length?{status:"ok",rows:data}:{status:"no recent rows for "+state,rows:[]};
+  }catch(e){
+    if(mine!==req)return;
+    ww={status:e.message,rows:[]};
+  }
+  render();
+}
+
+// Median of site levels per week. Skips newest weeks where under half the usual sites have reported.
+function wastewaterLine(key,edTrend){
+  if(ww.status==="loading")return "Wastewater: loading…";
+  if(ww.status!=="ok")return `Wastewater: unavailable (${ww.status}).`;
+  const weeks={};
+  for(const r of ww.rows){
+    const v=parseFloat(r.site_wval);
+    if(!isFinite(v)||!PATHOGEN[key].test(r.pathogen_target||""))continue;
+    const k=r.week_end.slice(0,10);(weeks[k]=weeks[k]||[]).push(v);
+  }
+  const keys=Object.keys(weeks).sort();
+  if(!keys.length)return "Wastewater: no recent data.";
+  const usual=median(keys.map(k=>weeks[k].length));
+  while(keys.length>1&&weeks[keys[keys.length-1]].length<usual/2)keys.pop();
+  const last=keys[keys.length-1],now=median(weeks[last]);
+  const before=new Date(+d(last)-3*WEEK).toISOString().slice(0,10);
+  const trend=trendOf(now,weeks[before]?median(weeks[before]):null);
+  let text=`Wastewater${key==="flu"?" (influenza A)":""}: level ${now.toFixed(1)}${trend?", "+trend:""} (week ending ${fmtY(d(last))}, ${weeks[last].length} site report${weeks[last].length>1?"s":""}).`;
+  if(trend&&edTrend)text+=trend===edTrend?" <b>Agrees with ER visits.</b>":` <b>Differs from ER visits (${edTrend}).</b>`;
+  return text;
+}
+
+// Hospital admissions (NHSN): a cross-check on the shot window.
+const HOSP={flu:"totalconfflunewadm",cov:"totalconfc19newadm",rsv:"totalconfrsvnewadm"};
+let hosp={status:"loading",rows:[]};
+async function loadHospital(state,mine){
+  hosp={status:"loading",rows:[]};
+  try{
+    const where=state==="United States"?"upper(jurisdiction) in('USA','US','UNITED STATES')":`upper(jurisdiction) in('${ABBR[state]}','${state.toUpperCase()}')`;
+    const q=new URLSearchParams({$select:"weekendingdate,jurisdiction,"+Object.values(HOSP).join(","),$where:where,$order:"weekendingdate",$limit:"5000"});
+    const res=await fetch("https://data.cdc.gov/resource/ua7e-t2fy.json?"+q,{cache:"no-cache"});
+    if(!res.ok)throw new Error("CDC returned HTTP "+res.status);
+    const data=await res.json();
+    if(mine!==req)return;
+    hosp=data.length?{status:"ok",rows:data.map(r=>({...r,week_end:r.weekendingdate}))}:{status:"no rows for "+state,rows:[]};
+  }catch(e){if(mine!==req)return;hosp={status:e.message,rows:[]}}
+  render();
+}
+function hospitalLine(key,v,edWin,choice,y){
+  if(hosp.status==="loading")return "Hospital admissions: loading…";
+  if(hosp.status!=="ok")return `Hospital admissions: unavailable (${hosp.status}).`;
+  const col=HOSP[key],hc=climatology(col,hosp.rows);
+  let text="Hospital admissions: ";
+  const lastRow=hosp.rows.filter(r=>isFinite(parseFloat(r[col]))).pop();
+  const have=hc.current.map((x,i)=>[x,i]).filter(q=>q[0]!==null);
+  if(lastRow&&have.length){
+    const [val,i]=have[have.length-1],tr=trendOf(val,hc.current[i-3]);
+    text+=`${Math.round(val)} new admissions (week ending ${fmtY(d(lastRow.week_end))})${tr?", "+tr:""}. `;
+  }else text+="no data yet this season. ";
+  if(!hc.past.length)return text+"Not enough past seasons here yet to check the shot window.";
+  const hw=choice?waveWindow(hc.avg,v.wane,WAVES[choice]):bestWindow(hc.avg,v.wane,v.first);
+  if(hw.edge&&edWin.edge)return text+`Past seasons show no clear window here either (${hc.past.length} season${hc.past.length>1?"s":""}).`;
+  if(hw.edge||edWin.edge)return text+"Only one of the two data sources shows a clear window, so treat the dates as uncertain.";
+  const diff=hw.best-edWin.best;
+  text+=(choice?"":`Its window is ${fmt(weekDate(y,hw.lo))} to ${fmt(weekDate(y,hw.hi))}. `)+(Math.abs(diff)<=3?"<b>Agrees with ER visits</b> (best weeks within 3 of each other).":`<b>Differs from ER visits:</b> its best week is about ${Math.abs(diff)} weeks ${diff>0?"later":"earlier"}.`);
+  return text+` Based on ${hc.past.length} past season${hc.past.length>1?"s":""}.`;
+}
+
+// Age groups (national only). The layout of this feed is read from the data itself, so it fails soft.
+let ageData={status:"loading",groups:{}};
+async function loadAge(){
+  try{
+    const base="https://data.cdc.gov/resource/7xva-uux8.json";
+    const pr=await fetch(base+"?$limit=1",{cache:"no-cache"});
+    if(!pr.ok)throw new Error("CDC returned HTTP "+pr.status);
+    const probe=await pr.json();
+    if(!probe.length)throw new Error("empty dataset");
+    const keys=Object.keys(probe[0]);
+    const cand=keys.filter(k=>/age|group|demograph|categor|value|label/i.test(k)&&!/percent|visits|trend/i.test(k));
+    if(!cand.length)throw new Error("no age column found");
+    const where=cand.map(k=>`${k} like '%65%' OR ${k} like '%18%'`).join(" OR ");
+    const res=await fetch(base+"?"+new URLSearchParams({$where:where,$limit:"50000"}),{cache:"no-cache"});
+    if(!res.ok)throw new Error("CDC returned HTTP "+res.status);
+    const data=await res.json();
+    const wkKey=keys.find(k=>/week/i.test(k)&&/end|date/i.test(k))||keys.find(k=>/week/i.test(k));
+    const geoKey=keys.find(k=>/geograph|state|location/i.test(k));
+    const pctKey=keys.find(k=>/percent/i.test(k)&&!/smooth|combined|covid|influenza|rsv/i.test(k));
+    const wide=keys.filter(k=>/percent/i.test(k)&&/covid|influenza|rsv/i.test(k)&&!/smooth|combined|trend/i.test(k));
+    const patKey=keys.find(k=>/pathogen|virus|disease|condition/i.test(k));
+    if(!wkKey)throw new Error("no week column found");
+    const by={"65+":{},"18-64":{}};
+    for(const r of data){
+      const label=cand.map(k=>r[k]||"").join("|");
+      const g=/65\s*(\+|years?\s*(and|or)\s*older|and older)|≥\s*65/i.test(label)?"65+":/\b18\s*[-–—]\s*64/.test(label)?"18-64":null;
+      if(!g)continue;
+      if(geoKey&&r[geoKey]&&!/united states|national|^us$|^usa$/i.test(r[geoKey]))continue;
+      const wk=r[wkKey];if(!wk)continue;
+      const o=(by[g][wk]=by[g][wk]||{week_end:wk});
+      for(const k of wide)o["percent_visits_"+/covid|influenza|rsv/i.exec(k)[0].toLowerCase()]=r[k];
+      if(patKey&&pctKey){
+        const m=/covid|sars/i.test(r[patKey]||"")?"covid":/influenza|flu/i.test(r[patKey]||"")?"influenza":/rsv|syncytial/i.test(r[patKey]||"")?"rsv":null;
+        if(m)o["percent_visits_"+m]=r[pctKey];
+      }
+    }
+    const groups=Object.fromEntries(Object.entries(by).map(([g,m])=>[g,Object.values(m).sort((a,b)=>a.week_end.localeCompare(b.week_end))]));
+    if(!groups["65+"].length&&!groups["18-64"].length)throw new Error("couldn't recognize the age data layout");
+    ageData={status:"ok",groups};
+  }catch(e){ageData={status:e.message,groups:{}}}
+  render();
+}
+function ageLine(key,v,edWin,p,y,choice){
+  if(ageData.status==="loading")return "Age groups: loading…";
+  if(ageData.status!=="ok")return `Age groups: unavailable (${ageData.status}).`;
+  const g=p.age>=65?"65+":"18-64",src=ageData.groups[g];
+  if(!src||!src.length)return `Age groups: no ${g} data found.`;
+  const ac=climatology(v.col,src);
+  if(!ac.past.length)return `Ages ${g} (national data): not enough past seasons.`;
+  const peak=ac.raw.indexOf(Math.max(...ac.raw));
+  let text=`Ages ${g} (national data): average peak near ${fmt(weekDate(y,peak))}.`;
+  if(!choice){
+    const aw=bestWindow(ac.avg,v.wane,v.first);
+    text=`Ages ${g} (national data): best week around ${fmt(weekDate(y,aw.best))}${aw.edge?" (at the limit of dates tried)":""}, average peak near ${fmt(weekDate(y,peak))}.`;
+    if(!aw.edge&&!edWin.edge){const diff=aw.best-edWin.best;text+=Math.abs(diff)<=2?" Close to your area's all-ages curve.":` About ${Math.abs(diff)} weeks ${diff>0?"later":"earlier"} than your area's all-ages curve.`}
+  }
+  return text+" For context only.";
+}
+
+// Calendar reminders (.ics), built in the browser.
+let actions=[];
+function icsText(){
+  const pad=n=>String(n).padStart(2,"0"),ds=x=>`${x.getUTCFullYear()}${pad(x.getUTCMonth()+1)}${pad(x.getUTCDate())}`;
+  const esc=x=>String(x).replace(/[\\,;]/g,"\\$&"),stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d+/,"");
+  const L=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Shot Timing//EN","CALSCALE:GREGORIAN"];
+  actions.forEach((a,i)=>L.push("BEGIN:VEVENT",`UID:${ds(a.date)}-${i}@shot-timing`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${ds(a.date)}`,`DTEND;VALUE=DATE:${ds(new Date(+a.date+DAY))}`,`SUMMARY:${esc(a.title)}`,`DESCRIPTION:${esc("An estimate from CDC data, not medical advice. Confirm timing with a pharmacist or doctor.")}`,"END:VEVENT"));
+  return L.join("\r\n")+"\r\n";
+}
+function downloadIcs(){
+  const url=URL.createObjectURL(new Blob([icsText()],{type:"text/calendar"}));
+  const a=document.createElement("a");a.href=url;a.download="shot-timing-reminders.ics";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+function profile(){
+  const date=id=>$(id).value?d($(id).value):null;
+  return {age:+$("age").value||45,flu:date("fluDate"),cov:date("covDate"),inf:date("infDate"),
+    rsvHad:$("rsvHad").checked,risk:$("risk").checked,immuno:$("immuno").checked,preg:$("preg").checked};
+}
+const inSeason=(x,t)=>x&&x<=t&&seasonOf(x)===seasonOf(t);
+
+// Guidance rules decide the action; the data model only places it within them.
+function advise(key,p,win){
+  const t=today(),y=seasonOf(t),start=weekDate(y,win.lo),end=weekDate(y,win.hi);
+  const notes=[];let verdict,date=null,title="";
+  if(key==="flu"){
+    const open=new Date(Date.UTC(y,8,1)),close=new Date(Date.UTC(y,9,31));
+    let a=new Date(Math.min(Math.max(start,open),close)),b=new Date(Math.max(Math.min(end,close),a));
+    if(inSeason(p.flu,t))verdict="Done for this season.";
+    else if(t<a){verdict=`Aim for ${a<b?fmt(a)+" to "+fmt(b):"around "+fmtY(a)}.`;date=a;title="Get flu shot"}
+    else{verdict="Get it now.";date=new Date(+t+DAY);title="Get flu shot"}
+    if(!inSeason(p.flu,t)&&t>close)notes.push("The ideal September–October window has passed, but a later shot still helps while flu is circulating.");
+    if(p.age>=65)notes.push("65+: ask for a high-dose, adjuvanted, recombinant or mRNA flu vaccine, but don't delay to get one.");
+  }
+  if(key==="cov"){
+    const two=p.age>=65||p.immuno;
+    const hold=p.inf&&p.inf<=t?addMonths(p.inf,3):null;
+    if(inSeason(p.cov,t)){
+      verdict=two?`Second dose around ${fmtY(addMonths(p.cov,6))}.`:"Done for this season.";
+      if(two){date=addMonths(p.cov,6);title="Second COVID dose"}
+      if(two)notes.push("If you've already had both doses, you're done. Immunocompromised schedules vary, so confirm with your doctor.");
+    }else if(hold&&hold>t){
+      verdict=`Now, or wait until about ${fmtY(hold)}.`;date=hold;title="Get COVID shot (or sooner)";
+      notes.push("After a recent infection, CDC says you may delay up to 3 months.");
+    }else if(t.getUTCMonth()===6||t.getUTCMonth()===7){verdict="Get it as soon as the new season's vaccine is out.";date=new Date(Date.UTC(t.getUTCFullYear(),8,1));title="Check for the new COVID vaccine"}
+    else{verdict="Get it now.";date=new Date(+t+DAY);title="Get COVID shot"}
+    if(!win.edge&&!inSeason(p.cov,t)&&t<start)notes.push(`Timing trade-off: guidance says not to wait, but on past waves alone protection would line up best from ${fmt(start)} to ${fmt(end)}.`);
+    if(two&&!inSeason(p.cov,t))notes.push("Plan a second dose about 6 months after the first.");
+  }
+  if(key==="rsv"){
+    if(p.preg)verdict="Ask your OB: pregnancy has its own RSV timing.";
+    else if(p.rsvHad)verdict="No further dose recommended.";
+    else if(!(p.age>=75||(p.age>=50&&(p.risk||p.immuno)))){
+      verdict="Not routinely recommended for you.";
+      notes.push("Recommended for everyone 75+ and for ages 50–74 at higher risk. Ask your doctor if you're unsure about your risk.");
+    }else{
+      const m=t.getUTCMonth();
+      if(m>=7&&m<=9){verdict="Get it now.";date=new Date(+t+DAY);title="Get RSV vaccine"}
+      else if(m>=3&&m<=6){verdict=`Aim for August to October ${t.getUTCFullYear()}.`;date=new Date(Date.UTC(t.getUTCFullYear(),7,15));title="Get RSV vaccine"}
+      else{verdict="Eligible now. Ask whether to get it now or next late summer.";date=new Date(+t+7*DAY);title="Ask your doctor about the RSV vaccine";
+        notes.push("Family physicians (AAFP) say any time of year is acceptable; late summer to early fall is best.");}
+      notes.push("This is a single dose, not a yearly shot.");
+    }
+  }
+  if(p.preg&&key!=="rsv")notes.push("Pregnant: confirm timing with your OB.");
+  return {verdict,notes,date,title};
+}
+
+function chart(c,win){
+  const W=760,H=190,L=34,B=20,y=seasonOf(today());
+  const max=Math.max(...c.raw,...c.current.map(v=>v||0),.1)*1.1;
+  const X=i=>L+i/51*(W-L-6),Y=v=>(H-B)-v/max*(H-B-8);
+  const path=a=>{let s="",pen=false;a.forEach((v,i)=>{if(v===null){pen=false;return}s+=(pen?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1);pen=true});return s};
+  let g=win.edge?"":`<rect x="${X(win.lo)}" y="8" width="${Math.max(4,X(win.hi)-X(win.lo))}" height="${H-B-8}" fill="var(--win)"/>`;
+  ["Jul","Aug","Sep","Oct","Nov","Dec","Jan","Feb","Mar","Apr","May","Jun"].forEach((m,i)=>g+=`<text x="${X(i*4.345)}" y="${H-5}">${m}</text>`);
+  for(const v of [0,max/2,max/1.1])g+=`<line x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v)+4}">${v.toFixed(1)}%</text>`;
+  const tx=X(weekIdx(today()));
+  g+=`<line x1="${tx}" x2="${tx}" y1="8" y2="${H-B}" stroke="var(--ink)" stroke-dasharray="3 3"/>`;
+  g+=`<path d="${path(c.raw)}" fill="none" stroke="var(--mut)" stroke-width="2" stroke-dasharray="6 4"/>`;
+  g+=`<path d="${path(c.current)}" fill="none" stroke="var(--acc)" stroke-width="3"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly percent of emergency visits, ${y}-${y+1} against the past average">${g}</svg>
+  <div class="mut">Solid: this season. Dashed: past average. Shaded: data-based window. Dotted vertical: today. Values are % of emergency visits.</div>`;
+}
+
+function render(){
+  save();actions=[];
+  if(!rows.length){$("out").innerHTML="";$("remind").hidden=true;return}
+  const p=profile(),y=seasonOf(today());
+  let html="";
+  for(const [key,v] of Object.entries(V)){
+    const c=climatology(v.col);
+    if(!c.past.length){html+=`<section class="card"><h2>${v.name}</h2>Not enough past data for this area. Try the whole state or "United States".</section>`;continue}
+    let win=bestWindow(c.avg,v.wane,v.first);
+    const choice=key==="cov"&&WAVES[$("wave").value]?$("wave").value:null;
+    let pick=null;
+    if(choice){pick=waveText(c,v.wane,choice,p);win={...pick.win,edge:pick.win.edge||choice==="summer"}}
+    const a=advise(key,p,choice?{...win,edge:true}:win);
+    if(a.date)actions.push({date:a.date<=today()?new Date(+today()+DAY):a.date,title:a.title});
+    const edWin=pick?pick.win:win;
+    const have=c.current.map((x,i)=>[x,i]).filter(q=>q[0]!==null);
+    let now="No data yet this season.",edTrend=null;
+    if(have.length){
+      const [val,i]=have[have.length-1],prev=c.current[i-3];
+      edTrend=trendOf(val,prev);
+      const trend=edTrend?", "+edTrend:"";
+      const wk=rows.filter(r=>isFinite(parseFloat(r[v.col]))).pop().week_end;
+      now=`Latest: ${val.toFixed(1)}% of emergency visits (week ending ${fmtY(d(wk))})${trend}.`;
+    }
+    const peak=c.raw.indexOf(Math.max(...c.raw));
+    html+=`<section class="card"><h2>${v.name}</h2><div class="verdict">${a.verdict}</div>
+      ${a.notes.map(n=>`<div>${n}</div>`).join("")}${pick?`<div>${pick.text}</div>`:""}
+      <div class="mut">${now}<br>${wastewaterLine(key,edTrend)}<br>${hospitalLine(key,v,edWin,choice,y)}<br>${ageLine(key,v,edWin,p,y,choice)}<br>${pick?"":win.edge?`No clear data-based window: the earliest date tried (${fmt(weekDate(y,win.best))}) scored highest, so past waves don't show a reason to wait.`:`Data-based window: ${fmt(weekDate(y,win.lo))} to ${fmt(weekDate(y,win.hi))} (best around ${fmt(weekDate(y,win.best))}).`} ${key==="cov"?"Past waves come in both summer and winter.":`Average peak near ${fmt(weekDate(y,peak))}.`} Based on ${c.past.length} past season${c.past.length>1?"s":""}.</div>
+      ${chart(c,win)}</section>`;
+  }
+  html+=`<div class="card mut">Flu, COVID and RSV shots can be given at the same visit if you're eligible for each.</div>`;
+  $("out").innerHTML=html;
+  if(actions.length){
+    const t=today();actions.push({date:new Date(+t+28*DAY),title:"Re-check Shot Timing"});
+    $("remind").hidden=false;
+    $("icsInfo").textContent=actions.map(a=>`${fmtY(a.date)}: ${a.title}`).join(" · ");
+  }else $("remind").hidden=true;
+}
+
+async function load(){
+  const state=$("state").value,county=state==="United States"?"":$("county").value,mine=++req;
+  rows=[];render();$("status").textContent="Loading CDC data…";
+  loadWastewater(state,mine);loadHospital(state,mine);
+  try{
+    let data;
+    if(csvRows)data=csvRows.filter(r=>r.geography===state&&r.county===(county||"All"));
+    else{
+      const q=new URLSearchParams({$select:"week_end,percent_visits_covid,percent_visits_influenza,percent_visits_rsv,hsa",
+        $where:`geography='${state}' AND county='${county?county.replace(/'/g,"''"):"All"}'`,$order:"week_end",$limit:"5000"});
+      const res=await fetch("https://data.cdc.gov/resource/rdmq-nq56.json?"+q,{cache:"no-cache"});
+      if(!res.ok)throw new Error("CDC returned HTTP "+res.status);
+      data=await res.json();
+    }
+    if(mine!==req)return;
+    if(!data.length)throw new Error("no rows for "+state);
+    rows=data.sort((a,b)=>a.week_end.localeCompare(b.week_end));
+    const last=d(rows[rows.length-1].week_end);
+    const area=county?`${county} County${rows[rows.length-1].hsa?" (health service area: "+rows[rows.length-1].hsa+")":""}, ${state}`:state;
+    $("status").textContent=`${area}: CDC data through week ending ${fmtY(last)} (CDC usually posts a week after it ends).`+((today()-last)/DAY>21?" Warning: this data is more than 3 weeks old.":"");
+    render();
+  }catch(e){
+    if(mine!==req)return;
+    $("status").textContent="Couldn't load CDC data ("+e.message+").";
+    $("fallback").hidden=false;
+  }
+}
+
+let savedCounty="";
+async function loadCounties(state,mine){
+  const sel=$("county");sel.innerHTML='<option value="">Whole state</option>';
+  if(state==="United States"){sel.disabled=true;return}
+  sel.disabled=false;
+  try{
+    const q=new URLSearchParams({$select:"county",$where:`geography='${state}' AND county!='All'`,$group:"county",$order:"county",$limit:"500"});
+    const res=await fetch("https://data.cdc.gov/resource/rdmq-nq56.json?"+q,{cache:"no-cache"});
+    if(!res.ok)return;
+    const list=(await res.json()).map(r=>r.county).filter(Boolean);
+    if(mine!==req)return;
+    sel.innerHTML='<option value="">Whole state</option>'+list.map(c=>`<option>${c.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</option>`).join("");
+    if(savedCounty&&list.includes(savedCounty)){sel.value=savedCounty;savedCounty="";load()}
+    savedCounty="";
+  }catch(e){}
+}
+
+function parseCSV(text){
+  const out=[];let row=[],f="",q=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){if(ch==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=ch}
+    else if(ch==='"')q=true;
+    else if(ch===","){row.push(f);f=""}
+    else if(ch==="\n"){row.push(f.replace(/\r$/,""));out.push(row);row=[];f=""}
+    else f+=ch;
+  }
+  if(f||row.length){row.push(f);out.push(row)}
+  const head=out.shift();
+  return out.map(r=>Object.fromEntries(head.map((h,i)=>[h,r[i]])));
+}
+
+const IDS=["state","county","wave","age","fluDate","covDate","infDate","rsvHad","risk","immuno","preg"];
+function save(){try{localStorage.setItem("shotTiming",JSON.stringify(Object.fromEntries(IDS.map(i=>[i,$(i).type==="checkbox"?$(i).checked:$(i).value]))))}catch(e){}}
+$("state").innerHTML=STATES.map(s=>`<option>${s}</option>`).join("");
+$("state").value="Arizona";
+try{const s=JSON.parse(localStorage.getItem("shotTiming")||"{}");savedCounty=s.county||"";IDS.filter(i=>i!=="county").forEach(i=>{if(i in s){if($(i).type==="checkbox")$(i).checked=s[i];else $(i).value=s[i]}})}catch(e){}
+IDS.filter(i=>i!=="state"&&i!=="county").forEach(i=>$(i).addEventListener("input",render));
+$("state").addEventListener("change",()=>{$("county").value="";savedCounty="";load();loadCounties($("state").value,req)});
+$("county").addEventListener("change",load);
+$("icsBtn").addEventListener("click",downloadIcs);
+$("file").addEventListener("change",async e=>{
+  const f=e.target.files[0];if(!f)return;
+  csvRows=parseCSV(await f.text()).map(r=>({...r,week_end:/^\d{4}-/.test(r.week_end||"")?r.week_end:new Date(r.week_end||0).toISOString()}));
+  load();
+});
+load();loadCounties($("state").value,req);loadAge();
+</script>
+</body>
+</html>
