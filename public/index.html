@@ -20,6 +20,9 @@ details>summary{cursor:pointer;color:var(--acc);font-size:.9rem;padding:6px 0}
 .why{color:var(--mut);margin-bottom:6px}.note{margin:4px 0;font-size:.95rem}
 .src{margin:4px 0 0;padding-left:18px;color:var(--mut);font-size:.88rem}.src li{margin:8px 0}
 .legend{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:.8rem;color:var(--mut);margin:2px 0 6px}
+.chip{margin:0 6px 6px 0}.chip.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+#peopleBar{margin-bottom:10px}#nameRow{display:flex;gap:12px;align-items:end;margin-bottom:10px}#nameRow label{flex:1}
+table{border-collapse:collapse;width:100%;font-size:.88rem;margin:4px 0 12px}th,td{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left}
 </style>
 </head>
 <body>
@@ -28,6 +31,8 @@ details>summary{cursor:pointer;color:var(--acc);font-size:.9rem;padding:6px 0}
 <div class="mut">When to get your flu, COVID and RSV shots, based on CDC data for your area. For adults 18+. An estimate, not medical advice.</div>
 
 <section class="card">
+  <div id="peopleBar"><span id="chips"></span><button id="addP" type="button">+ Add person</button></div>
+  <div id="nameRow" hidden><label>Name<input id="pname" type="text" maxlength="30"></label><button id="delP" type="button">Remove this person</button></div>
   <div class="core">
     <label>State<select id="state"></select></label>
     <label>Age<input id="age" type="number" min="18" max="110" value="45"></label>
@@ -51,7 +56,7 @@ details>summary{cursor:pointer;color:var(--acc);font-size:.9rem;padding:6px 0}
 <label id="fallback" class="card" hidden>Load the CSV downloaded from <a href="https://data.cdc.gov/d/rdmq-nq56" target="_blank" rel="noopener">the CDC dataset page</a> instead:
 <input id="file" type="file" accept=".csv"></label>
 <div id="out"></div>
-<div id="remind" class="card" hidden><button id="icsBtn" type="button">Add reminders to my calendar (.ics)</button><div class="mut" id="icsInfo"></div></div>
+<div id="remind" class="card" hidden><label class="chk"><input id="weekly" type="checkbox">Also remind me weekly to check for changes (next 16 weeks)</label><button id="icsBtn" type="button">Add reminders to my calendar (.ics)</button><div class="mut" id="icsInfo"></div></div>
 
 <details class="card mut"><summary>How this works and its limits</summary>
 <b>How the estimate works.</b> It averages the shape of past seasons (July to June) in your state, then tries every shot date and picks the one that puts the most protection where illness has usually been. Protection is assumed to start building after the shot, be full at 2 weeks, then fade by a fixed share each month: flu 8%, COVID 20% (about half gone 3 months after full effect), RSV 2%. These rates are rough assumptions, not measured values for you. The shaded window is every date scoring within 3% of the best.<br><br>
@@ -63,6 +68,7 @@ details>summary{cursor:pointer;color:var(--acc);font-size:.9rem;padding:6px 0}
 <b>Limits.</b> Past seasons don't guarantee this one. There are only a few seasons of data, and early ones were unusual. Emergency visits are a stand-in for your chance of catching something. Guidance changes, so check with a pharmacist or doctor.<br><br>
 Guidance as of December 2026: <a href="https://www.aafp.org/assets/image/upload/v1792188721/aafp-2026-2027-immunization-recommendations.pdf" target="_blank" rel="noopener">AAFP 2026–27 recommendations</a> · <a href="https://www.cdc.gov/covid/hcp/vaccine-considerations/" target="_blank" rel="noopener">CDC COVID considerations</a>
 </details>
+<section id="dev" class="card" hidden></section>
 </main>
 <script>
 const STATES="United States,Alabama,Alaska,Arizona,Arkansas,California,Colorado,Connecticut,Delaware,District of Columbia,Florida,Georgia,Hawaii,Idaho,Illinois,Indiana,Iowa,Kansas,Kentucky,Louisiana,Maine,Maryland,Massachusetts,Michigan,Minnesota,Mississippi,Missouri,Montana,Nebraska,Nevada,New Hampshire,New Jersey,New Mexico,New York,North Carolina,North Dakota,Ohio,Oklahoma,Oregon,Pennsylvania,Rhode Island,South Carolina,Tennessee,Texas,Utah,Vermont,Virginia,Washington,West Virginia,Wisconsin,Wyoming".split(",");
@@ -70,6 +76,18 @@ const V={flu:{name:"Flu",col:"percent_visits_influenza",wane:.08},cov:{name:"COV
 const DAY=864e5,WEEK=7*DAY;
 const $=id=>document.getElementById(id);
 let rows=[],csvRows=null,req=0;
+const DEV=/[?&]dev=1(&|$)/.test(location.search);
+const escHtml=x=>String(x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const blankPerson=n=>({name:n,age:45,flu:"",cov:"",inf:"",rsvHad:false,risk:false,immuno:false,preg:false});
+let people=[blankPerson("Me")],cur=0,banner="",snapDone=false;
+const PFIELDS={age:"age",flu:"fluDate",cov:"covDate",inf:"infDate",rsvHad:"rsvHad",risk:"risk",immuno:"immuno",preg:"preg"};
+function readFields(){const q=people[cur];for(const [k,id] of Object.entries(PFIELDS)){const el=$(id);q[k]=el.type==="checkbox"?el.checked:el.value}}
+function writeFields(){const q=people[cur];for(const [k,id] of Object.entries(PFIELDS)){const el=$(id);if(el.type==="checkbox")el.checked=!!q[k];else el.value=q[k]??""}}
+function drawPeople(skipName){
+  $("chips").innerHTML=people.map((q,i)=>`<button type="button" class="chip${i===cur?" on":""}" data-i="${i}">${escHtml(q.name)}</button>`).join("");
+  $("nameRow").hidden=people.length<2;
+  if(!skipName)$("pname").value=people[cur].name;
+}
 
 const d=s=>{const [y,m,dd]=s.slice(0,10).split("-").map(Number);return new Date(Date.UTC(y,m-1,dd))};
 const today=()=>{const n=new Date();return new Date(Date.UTC(n.getFullYear(),n.getMonth(),n.getDate()))};
@@ -295,13 +313,52 @@ function ageLine(key,v,edWin,p,y,choice){
   return text+" For context only.";
 }
 
+// Developer view (?dev=1): leave-one-out backtest of the model's shot-week pick.
+function pastSeasonCurves(col){
+  const by={},now=seasonOf(today()),out={};
+  for(const r of rows){const v=parseFloat(r[col]);if(!isFinite(v))continue;const t=d(r.week_end),s=seasonOf(t);(by[s]=by[s]||Array(52).fill(null))[weekIdx(t)]=v}
+  for(const s of Object.keys(by).map(Number)){
+    if(s>=now||by[s].filter(v=>v!==null).length<45)continue;
+    const a=by[s].slice();for(let i=0;i<52;i++)if(a[i]===null)a[i]=a[i-1]??a[i+1]??0;
+    const sum=a.reduce((p,q)=>p+q,0)||1;out[s]=a.map(v=>v/sum);
+  }
+  return out;
+}
+function backtest(col,wane,first=4){
+  const seas=pastSeasonCurves(col),ys=Object.keys(seas).map(Number).sort();
+  if(ys.length<2)return null;
+  return ys.map(y=>{
+    const others=ys.filter(q=>q!==y),avg=Array(52).fill(0);
+    for(const q of others)seas[q].forEach((v,i)=>avg[i]+=v/others.length);
+    const pred=bestWindow(avg,wane,first).best;
+    let hind=first,hs=-1;
+    for(let w=first;w<=39;w++){const sc=score(seas[y],w,wane);if(sc>hs){hs=sc;hind=w}}
+    return {y,pred,hind,got:score(seas[y],pred,wane)/hs,fixed:score(seas[y],Math.max(first,13),wane)/hs};
+  });
+}
+function renderDev(){
+  const pc=x=>Math.round(x*100)+"%",el=$("dev");
+  let h=`<h2>Developer view: backtest</h2><div class="mut">Unlisted page for checking the model; anyone with the <code>?dev=1</code> address can open it. For each past full season, the model sees only the <i>other</i> seasons, picks a shot week, and is scored on that season's real ER-visit curve. "Captured" is the protection-weighted illness covered, as a share of the best week in hindsight (100% is perfect). "Fixed Oct 1" is the plain guideline date, using the same assumed fading rates as the app. Current selection: ${escHtml($("state").value)}${$("county").value?", "+escHtml($("county").value)+" County":""}.</div>`;
+  for(const [key,v] of Object.entries(V)){
+    const r=backtest(v.col,v.wane,v.first);
+    h+=`<h3>${v.name}</h3>`;
+    if(!r){h+='<div class="mut">Needs at least 2 complete past seasons here.</div>';continue}
+    const avg=f=>r.reduce((t,q)=>t+f(q),0)/r.length;
+    h+=`<table><tr><th>Season</th><th>Model's pick</th><th>Best in hindsight</th><th>Model captured</th><th>Fixed Oct 1 captured</th></tr>${r.map(q=>`<tr><td>${q.y}–${String(q.y+1).slice(2)}</td><td>${fmt(weekDate(q.y,q.pred))}</td><td>${fmt(weekDate(q.y,q.hind))}</td><td>${pc(q.got)}</td><td>${pc(q.fixed)}</td></tr>`).join("")}<tr><td><b>Average (${r.length})</b></td><td></td><td></td><td><b>${pc(avg(q=>q.got))}</b></td><td><b>${pc(avg(q=>q.fixed))}</b></td></tr></table>`;
+  }
+  h+='<div class="mut">Few seasons, and the early ones were unusual, so treat gaps of a few points as noise. Only ER visits are tested; wastewater, admissions and age groups are not.</div>';
+  el.innerHTML=h;el.hidden=false;
+}
+
 // Calendar reminders (.ics), built in the browser.
 let actions=[],openKeys=new Set();
 function icsText(){
   const pad=n=>String(n).padStart(2,"0"),ds=x=>`${x.getUTCFullYear()}${pad(x.getUTCMonth()+1)}${pad(x.getUTCDate())}`;
   const esc=x=>String(x).replace(/[\\,;]/g,"\\$&"),stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d+/,"");
   const L=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Shot Timing//EN","CALSCALE:GREGORIAN"];
-  actions.forEach((a,i)=>L.push("BEGIN:VEVENT",`UID:${ds(a.date)}-${i}@shot-timing`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${ds(a.date)}`,`DTEND;VALUE=DATE:${ds(new Date(+a.date+DAY))}`,`SUMMARY:${esc(a.title)}`,`DESCRIPTION:${esc("An estimate from CDC data, not medical advice. Confirm timing with a pharmacist or doctor.")}`,"END:VEVENT"));
+  const wk=$("weekly").checked,list=actions.filter(a=>!(wk&&a.recheck));
+  if(wk){const t=today();list.push({date:new Date(+t+7*DAY),title:"Check Shot Timing",rrule:"FREQ=WEEKLY;COUNT=16"})}
+  list.forEach((a,i)=>L.push("BEGIN:VEVENT",`UID:${ds(a.date)}-${i}@shot-timing`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${ds(a.date)}`,`DTEND;VALUE=DATE:${ds(new Date(+a.date+DAY))}`,`SUMMARY:${esc(a.title)}`,...(a.rrule?["RRULE:"+a.rrule]:[]),`DESCRIPTION:${esc("An estimate from CDC data, not medical advice. Confirm timing with a pharmacist or doctor.")}`,"END:VEVENT"));
   return L.join("\r\n")+"\r\n";
 }
 function downloadIcs(){
@@ -310,11 +367,8 @@ function downloadIcs(){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-function profile(){
-  const date=id=>$(id).value?d($(id).value):null;
-  return {age:+$("age").value||45,flu:date("fluDate"),cov:date("covDate"),inf:date("infDate"),
-    rsvHad:$("rsvHad").checked,risk:$("risk").checked,immuno:$("immuno").checked,preg:$("preg").checked};
-}
+function profileOf(q){const dt=x=>x?d(x):null;return {age:+q.age||45,flu:dt(q.flu),cov:dt(q.cov),inf:dt(q.inf),rsvHad:!!q.rsvHad,risk:!!q.risk,immuno:!!q.immuno,preg:!!q.preg}}
+function profile(){return profileOf(people[cur])}
 const inSeason=(x,t)=>x&&x<=t&&seasonOf(x)===seasonOf(t);
 
 // Guidance rules decide the action; the data model only places it within them.
@@ -382,9 +436,9 @@ function chart(c,win){
 
 function render(){
   save();actions=[];
-  if(!rows.length){$("out").innerHTML="";$("remind").hidden=true;return}
+  if(!rows.length){$("out").innerHTML="";$("remind").hidden=true;$("dev").hidden=true;return}
   const p=profile(),y=seasonOf(today());
-  let html="";
+  let html="";const summary=[],trendsNow={};
   for(const [key,v] of Object.entries(V)){
     const c=climatology(v.col);
     if(!c.past.length){html+=`<section class="card"><h2>${v.name}</h2>Not enough past data for this area. Try the whole state or "United States".</section>`;continue}
@@ -392,38 +446,54 @@ function render(){
     const choice=key==="cov"&&WAVES[$("wave").value]?$("wave").value:null;
     let pick=null;
     if(choice){pick=waveText(c,v.wane,choice,p);win={...pick.win,edge:pick.win.edge||choice==="summer"}}
-    const a=advise(key,p,choice?{...win,edge:true}:win);
-    if(a.date)actions.push({date:a.date<=today()?new Date(+today()+DAY):a.date,title:a.title});
+    const aw=choice?{...win,edge:true}:win;
+    const per=people.map(pp=>advise(key,profileOf(pp),aw));
+    const a=per[cur];
+    per.forEach((r,i)=>{(summary[i]=summary[i]||{})[key]=r.verdict;if(r.date)actions.push({date:r.date<=today()?new Date(+today()+DAY):r.date,title:(people.length>1?people[i].name+": ":"")+r.title})});
     const edWin=pick?pick.win:win;
     const have=c.current.map((x,i)=>[x,i]).filter(q=>q[0]!==null);
     let now="No data yet this season.",edTrend=null,edWeek=null;
     if(have.length){
       const [val,i]=have[have.length-1],prev=c.current[i-3];
       edTrend=trendOf(val,prev);
-      const trend=edTrend?", "+edTrend:"";
+      const trend=edTrend?", "+edTrend:"";trendsNow[key]=edTrend;
       const wk=rows.filter(r=>isFinite(parseFloat(r[v.col]))).pop().week_end;edWeek=wk;
       now=`Latest: ${val.toFixed(1)}% of ER visits (week ending ${fmt(d(wk))})${trend}.`;
     }
     const peak=c.raw.indexOf(Math.max(...c.raw));
     const edLine=`${pick?"":win.edge?`No clear data-based window: the earliest date tried (${fmt(weekDate(y,win.best))}) scored highest, so past waves don't show a reason to wait.`:`Data-based window ${fmt(weekDate(y,win.lo))} to ${fmt(weekDate(y,win.hi))} (best around ${fmt(weekDate(y,win.best))}).`} ${key==="cov"?"Past waves come in both summer and winter.":`Average peak near ${fmt(weekDate(y,peak))}.`} Based on ${c.past.length} past season${c.past.length>1?"s":""}.`;
-    html+=`<section class="card"><h2>${v.name}</h2><div class="verdict">${a.verdict}</div>
+    html+=`<section class="card"><h2>${v.name}${people.length>1?" for "+escHtml(people[cur].name):""}</h2><div class="verdict">${a.verdict}</div>
       <div class="why">${now}</div>
       ${a.notes.map(n=>`<div class="note">${n}</div>`).join("")}${pick?`<div class="note">${pick.text}</div>`:""}
       ${chart(c,win)}
       <details data-k="${key}"${openKeys.has(key)?" open":""}><summary>Data behind this</summary><ul class="src"><li>ER visits: ${edLine}</li><li>${wastewaterLine(key,edTrend,edWeek)}</li><li>${hospitalLine(key,v,edWin,choice,y)}</li><li>${ageLine(key,v,edWin,p,y,choice)}</li></ul></details></section>`;
   }
   html+=`<div class="card mut">Flu, COVID and RSV shots can be given at the same visit if you're eligible for each.</div>`;
+  if(people.length>1)html=`<section class="card"><h2>Everyone at a glance</h2>${people.map((q,i)=>`<div class="note"><b>${escHtml(q.name)}</b> (age ${+q.age||45})<div class="mut">${Object.entries(V).map(([k,v])=>`${v.name}: ${summary[i]?.[k]??"No data"}`).join("<br>")}</div></div>`).join("")}<div class="mut">The cards below are for ${escHtml(people[cur].name)}. Pick someone above to see theirs.</div></section>`+html;
+  if(!snapDone&&Object.keys(trendsNow).length===3){
+    snapDone=true;
+    try{
+      const all=JSON.parse(localStorage.getItem("shotTimingSeen")||"{}"),k=$("state").value+"|"+$("county").value,prev=all[k],ts=today().toISOString().slice(0,10);
+      if(prev&&prev.t){
+        const ch=Object.entries(V).filter(([id])=>prev.t[id]&&trendsNow[id]&&prev.t[id]!==trendsNow[id]).map(([id,v])=>`${v.name} ER visits went from ${prev.t[id]} to ${trendsNow[id]}`);
+        if(ch.length)banner=`Since your last visit (${fmtY(d(prev.on))}): ${ch.join("; ")}.`;
+      }
+      if(!prev||prev.on!==ts){all[k]={on:ts,t:trendsNow};localStorage.setItem("shotTimingSeen",JSON.stringify(all))}
+    }catch(e){}
+  }
+  if(banner)html=`<div class="card note" role="status"><b>${escHtml(banner)}</b></div>`+html;
   $("out").innerHTML=html;
   $("out").querySelectorAll("details[data-k]").forEach(el=>el.addEventListener("toggle",()=>{el.open?openKeys.add(el.dataset.k):openKeys.delete(el.dataset.k)}));
   if(actions.length){
-    const t=today();actions.push({date:new Date(+t+28*DAY),title:"Re-check Shot Timing"});
+    const t=today();actions.push({date:new Date(+t+28*DAY),title:"Re-check Shot Timing",recheck:true});
     $("remind").hidden=false;
     $("icsInfo").textContent=actions.map(a=>`${fmtY(a.date)}: ${a.title}`).join(" · ");
   }else $("remind").hidden=true;
+  if(DEV)renderDev();
 }
 
 async function load(){
-  const state=$("state").value,county=state==="United States"?"":$("county").value,mine=++req;
+  const state=$("state").value,county=state==="United States"?"":$("county").value,mine=++req;snapDone=false;banner="";
   rows=[];render();$("status").textContent="Loading CDC data…";
   loadWastewater(state,mine);loadHospital(state,mine);
   try{
@@ -483,11 +553,23 @@ function parseCSV(text){
 }
 
 const IDS=["state","county","wave","age","fluDate","covDate","infDate","rsvHad","risk","immuno","preg"];
-function save(){try{localStorage.setItem("shotTiming",JSON.stringify(Object.fromEntries(IDS.map(i=>[i,$(i).type==="checkbox"?$(i).checked:$(i).value]))))}catch(e){}}
+function save(){try{localStorage.setItem("shotTiming",JSON.stringify({state:$("state").value,county:$("county").value,wave:$("wave").value,people,cur}))}catch(e){}}
 $("state").innerHTML=STATES.map(s=>`<option>${s}</option>`).join("");
 $("state").value="Arizona";
-try{const s=JSON.parse(localStorage.getItem("shotTiming")||"{}");savedCounty=s.county||"";IDS.filter(i=>i!=="county").forEach(i=>{if(i in s){if($(i).type==="checkbox")$(i).checked=s[i];else $(i).value=s[i]}})}catch(e){}
-IDS.filter(i=>i!=="state"&&i!=="county").forEach(i=>$(i).addEventListener("input",render));
+try{
+  const s=JSON.parse(localStorage.getItem("shotTiming")||"{}");savedCounty=s.county||"";
+  if(s.state)$("state").value=s.state;
+  if(s.wave)$("wave").value=s.wave;
+  if(Array.isArray(s.people)&&s.people.length){people=s.people.map(q=>({...blankPerson("Person"),...q}));cur=Math.min(s.cur|0,people.length-1)}
+  else{const q=blankPerson("Me");for(const [k,id] of Object.entries(PFIELDS))if(id in s)q[k]=s[id];people=[q]}
+}catch(e){}
+writeFields();drawPeople();
+Object.values(PFIELDS).forEach(id=>$(id).addEventListener("input",()=>{readFields();render()}));
+$("wave").addEventListener("input",render);
+$("chips").addEventListener("click",e=>{const b=e.target.closest("button[data-i]");if(!b)return;readFields();cur=+b.dataset.i;writeFields();drawPeople();render()});
+$("addP").addEventListener("click",()=>{readFields();people.push(blankPerson("Person "+(people.length+1)));cur=people.length-1;writeFields();drawPeople();$("pname").focus();render()});
+$("delP").addEventListener("click",()=>{if(people.length<2)return;people.splice(cur,1);cur=Math.min(cur,people.length-1);writeFields();drawPeople();render()});
+$("pname").addEventListener("input",()=>{people[cur].name=$("pname").value.trim()||"Person";drawPeople(true);render()});
 if(["infDate"].some(i=>$(i).value)||["rsvHad","risk","immuno","preg"].some(i=>$(i).checked)||$("wave").value!=="year"||savedCounty)$("more").open=true;
 $("state").addEventListener("change",()=>{$("county").value="";savedCounty="";load();loadCounties($("state").value,req)});
 $("county").addEventListener("change",load);
